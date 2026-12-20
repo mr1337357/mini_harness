@@ -2,6 +2,13 @@ from ollama import ollama
 import argparse
 
 
+def convert_to_ascii(input_string) -> str:
+    """Convert string to bytes, remove non-ASCII bytes (emojis, special chars), decode back."""
+    ascii_bytes = input_string.encode('utf-8')
+    ascii_bytes = bytes(b for b in ascii_bytes if b < 128)
+    return ascii_bytes.decode('utf-8', errors='ignore')
+
+
 def main():
     """Entry point for the tiny harness CLI."""
     parser = argparse.ArgumentParser(
@@ -91,7 +98,7 @@ def main():
             return 1
         
         response = client.complete(prompt=prompt, system=args.system)
-        print(response)
+        print(convert_to_ascii(response))
     
     elif action == "chat":
         messages = []
