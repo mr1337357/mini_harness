@@ -1,106 +1,118 @@
-# AI Harness - Ollama Inline Bash Scripts
+# Mini Harness - Ollama CLI Tool
 
-A lightweight Python AI harness designed to run inline inside bash scripts, exclusively using Ollama servers for running AI models.
-
-## Overview
-
-This project provides a collection of small Python scripts that can be embedded directly into bash scripts to interact with local or remote Ollama servers. No complex installation or dependencies required—just drop the inline script and use it in your workflow.
-
-## Features
-
-- **Inline Bash Compatibility**: Execute AI functions directly from bash without spawning separate processes
-- **Ollama-only**: Works exclusively with Ollama API, no other model providers needed
-- **Lightweight**: Minimal Python dependencies for easy integration
-- **Bash-friendly Output**: Clean, parsable output formats (JSON or plain text)
-- **Error Handling**: Built-in timeout and error handling suitable for script environments
-
-## Requirements
-
-- Python 3.8+
-- Ollama server running locally or accessible via HTTP
-- `requests` library (`pip install requests`)
-
-## Usage
-
-### Using the inline heredoc (recommended for bash scripts)
-
-```bash
-#!/bin/bash
-
-# Example: Get a completion using the inline AI function
-completion=$(python3 - <<'EOF'
-from ollama import ollama_complete
-
-result = ollama_complete("What is 2+2?")
-print(result)
-EOF
-)
-
-echo "Result: $completion"
-```
-
-### Using ai_runner.py directly
-
-```bash
-# Quick completion
-ai_runner.py complete --model llama2 --prompt "What is the capital of France?"
-
-# Chat conversation  
-ai_runner.py chat --model mistral --prompt "Explain quantum physics simply."
-
-# Complete with tools (try this first!)
-ai_runner.py complete-tools --model llama3 --prompt "Search for Python files in workspace"
-
-# List available models
-ai_runner.py list-models
-
-# Pull a new model
-ai_runner.py pull --model codellama
-
-# Delete a model
-ai_runner.py delete --model old-model
-
-# Generate embeddings
-ai_runner.py embed --text "hello world"
-```
-
-## Available Functions
-
-| Function | Description |
-|----------|-------------|
-| `ollama_chat` | Send a chat message to Ollama |
-| `ollama_complete` | Get text completion/generation (no tools) |
-| `ollama_complete_with_tools_multiturn` | Completion with tool-use capability |
-| `ollama_embed` | Generate embeddings |
-| `ollama_list_models` | List available models on the server |
+A lightweight Python CLI tool to interact with Ollama servers.
 
 ## Installation
 
-Add this to your bash script:
+Make sure you have Python 3.x installed, then run:
 
 ```bash
-pip install requests
-python3 -c "import sys; print(sys.path)"  # Verify Python is accessible
+python tiny_harness.py --help
 ```
 
-## Example Project Structure
+No additional installation needed - just run the script directly.
 
+## Quick Start
+
+### Basic Usage
+
+**Say hello to a model:**
+
+```bash
+python tiny_harness.py -m qwen3.5:4b -a complete -p "say hello"
 ```
-ai_harness/
-├── ollama.py           # Main Python module with AI functions
-├── ai_runner.py        # CLI interface for command-line usage
-├── examples.sh         # Example bash scripts using the harness  
-├── install.sh          # Cross-platform installation helper
-└── README.md           # This documentation file
+
+### List Available Models
+
+Check which models are available on your Ollama server:
+
+```bash
+python tiny_harness.py -u http://localhost:11434 -a list_models
 ```
 
-### File Descriptions
+### Configuration File (Optional)
 
-- **ollama.py**: Core AI functions that can be imported and used inline in bash scripts
-- **ai_runner.py**: Command-line interface with subcommands for chat, complete, list-models, pull, delete, embed
-- **examples.sh**: Working examples of bash script integration
-- **install.sh**: Installation helper for different platforms
+Create a `config.json` file to store your default settings:
 
-## License
+```json
+{
+  "url": "http://localhost:11434",
+  "model": "qwen3.5:4b"
+}
+```
 
-MIT License - Feel free to use in personal or commercial projects.
+Then use it with:
+
+```bash
+python tiny_harness.py -c config.json -p "Your prompt here"
+```
+
+## CLI Arguments
+
+### Core Arguments
+
+| Short | Long         | Description                                    | Default              |
+|-------|--------------|------------------------------------------------|----------------------|
+| `-u`  | `--url`      | Ollama server URL                              | http://localhost:11434 |
+| `-m`  | `--model`    | Model name to use                              | None                 |
+| `-c`  | `--config`   | Path to config JSON file                       | None                 |
+| `-a`  | `--action`   | Action: complete, chat, embed, list_models...  | complete             |
+
+### Action-Specific Arguments
+
+- **complete**: uses `-p --prompt` (text to complete)
+- **chat**: uses either `-p --prompt` or `--messages` (JSON array of messages)
+- **embed**: uses `-t --text` (text to embed)
+- **list_models**: optional `-l --limit` for pagination
+
+### Additional Options
+
+| Short | Long         | Description           | Default |
+|-------|--------------|----------------------|---------|
+| `-s`  | `--system`   | System prompt        | None    |
+| `-l`  | `--limit`    | Number of models to list | 5     |
+
+## Examples
+
+### Text Completion
+
+```bash
+# Simple completion
+python tiny_harness.py -m llama3.1:8b -a complete -p "Write a poem about Python"
+
+# With system prompt
+python tiny_harness.py -m mistral -a complete -s "You are a helpful assistant." -p "Hello!"
+```
+
+### Chat
+
+```bash
+# Simple chat message
+python tiny_harness.py -m llama3.1:8b -a chat -p "What is 2+2?"
+
+# Multi-turn chat with JSON messages
+python tiny_harness.py -m llama3.1:8b -a chat --messages '[{"role": "user", "content": "Hello"}]'
+```
+
+### Embeddings
+
+```bash
+python tiny_harness.py -m nomic-embed-text -a embed -t "The quick brown fox jumps over the lazy dog"
+```
+
+### Model Management
+
+```bash
+# List all models
+python tiny_harness.py -u http://10.0.0.143:11434 -a list_models
+
+# Pull a new model
+python tiny_harness.py -u http://10.0.0.143:11434 -a pull -m qwen3.5:4b
+```
+
+## Notes
+
+- The first argument is the **action** (`-a`), followed by action-specific options
+- Use `-p` for simple text prompts, `--messages` for JSON chat messages
+- You can override config file settings with direct arguments
+- For remote servers, include the port in the URL (e.g., `http://10.0.0.143:11434`)
