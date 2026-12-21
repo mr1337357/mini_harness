@@ -1,5 +1,6 @@
 from ollama import ollama
 import argparse
+import os
 
 
 def convert_to_ascii(input_string) -> str:
@@ -8,7 +9,13 @@ def convert_to_ascii(input_string) -> str:
     ascii_bytes = bytes(b for b in ascii_bytes if b < 128)
     return ascii_bytes.decode('utf-8', errors='ignore')
 
-
+def copy_if_available(dest,src,key):
+    try:
+        if key in src:
+            dest[key] = src[key]
+    except:
+        if hasattr(src,key):
+            dest[key] = getattr(src,key)
 def main():
     """Entry point for the tiny harness CLI."""
     parser = argparse.ArgumentParser(
@@ -18,7 +25,13 @@ def main():
     # Config file argument (optional)
     parser.add_argument(
         "-c", "--config",
-        help="Path to config file with URL, model, and other settings"
+        help="Path to config file with URL, model, presets, and other settings"
+    )
+    
+    parser.add_argument(
+        "-r", "--role",
+        default=None,
+        help="Role name to load from config file (if config contains 'roles' section). Use -c/--config with this to select a role."
     )
     
     # Direct arguments (use if no config file or to override)
@@ -71,22 +84,49 @@ def main():
     
     args = parser.parse_args()
     
+    active_config = {}
+    
     # Load config file if provided FIRST (before creating client)
     if args.config:
         try:
             import json
             with open(args.config) as f:
                 config = json.load(f)
+
+            #copy default values to active config
+            if "default" in config and isinstance(config["default"], dict):
+                defaults = config["default"]
+                copy_if_available(active_config,defaults,"url")
+                copy_if_available(active_config,defaults,"timeout")
+                copy_if_available(active_config,defaults,"model")
             
-            if config.get("url"):
-                args.url = config["url"]
-            if config.get("model") and not args.model:
-                args.model = config["model"]
+            # Check if config has roles section (nested structure)
+            if "roles" in config and isinstance(config["roles"], dict):
+                # Load from selected role or use first/default role
+                role_name = args.role
+                available_roles = list(config["roles"].keys())
+                
+                if role_name:
+                    if role_name not in config["roles"]:
+                        print(f"Warning: Role '{role_name}' not found. Available roles: {', '.join(available_roles)}")
+                        if args.verbose:
+                            print(f"[Config] Hint: Use one of the available role names, or omit --role to auto-select first.")
+                        return 1
+
+                    # Load from the selected role
+                    role_config = config["roles"][role_name]
+                    
+                    copy_if_available(active_config,role_config,"url")
+                    copy_if_available(active_config,role_config,"model")
+                    copy_if_available(active_config,role_config,"system")
+
         except (FileNotFoundError, json.JSONDecodeError) as e:
             print(f"Warning: Could not load config file {args.config}: {e}")
-    
-    # Create Ollama client AFTER parsing config
-    client = ollama(url=args.url, model=args.model)
+    copy_if_available(active_config,args,"url")
+    copy_if_available(active_config,args,"model")
+    copy_if_available(active_config,args,"timeout")
+
+    client = ollama(url=active_config["url"], model=active_config["model"])
     
     # Execute action
     action = args.action
@@ -97,7 +137,9 @@ def main():
             print("Error: No prompt provided for 'complete' action")
             return 1
         
-        response = client.complete(prompt=prompt, system=args.system)
+        # Prepare request
+        kwargs = {"prompt": prompt, "system": args.system}
+        response = client.complete(**kwargs)
         print(convert_to_ascii(response))
     
     elif action == "chat":
@@ -110,8 +152,13 @@ def main():
                 print("Error: Invalid JSON for --messages")
                 return 1
         
-        response = client.chat(messages=messages, system=args.system)
-        print(response)
+        # Prepare request with optional temperature and system prompt
+        kwargs = {"messages": messages}
+        if args.system:
+            kwargs["system"] = args.system
+        
+        response = client.chat(**kwargs)
+        print(convert_to_ascii(response))
     
     elif action == "embed":
         text = args.text

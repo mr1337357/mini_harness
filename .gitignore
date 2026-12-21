@@ -1,0 +1,35 @@
+# Byte-compiled / optimized Python files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment
+.env
+.venv/
+env/
+venv/
+
+# Test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.log
+
+# IDE vs. Virtual environment
+.idea/
+.vscode/
+.settings/
+
+# macOS
+.DS_Store
+
+# Temporary files from testing
+output.txt
+response.txt
+*.json
