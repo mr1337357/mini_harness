@@ -2,12 +2,23 @@ import requests
 from typing import Optional, Union, Dict, Any
 
 
+def pprint_dict(obj, indent_level=0):
+    for k,v in obj.items():
+        if isinstance(v,dict):
+            print('  ' * indent_level + '{}: '.format(k))
+            pprint_dict(v,indent_level+1)
+        else:
+            print('  ' * indent_level + '{}: {}'.format(k,v))
+
+
 DEFAULT_TIMEOUT: int = 60
 
 
 class ollama:
     def __init__(self, url: str, model: str):
         """Initialize Ollama client with server URL and default model."""
+        if not url.startswith('http'):
+            url = 'http://' + url
         self.url = url.rstrip("/")
         self.model = model
         self.timeout = DEFAULT_TIMEOUT
@@ -43,14 +54,8 @@ class ollama:
             return None
     
     def complete(self, prompt: str, system: Optional[str] = None, stream: bool = False) -> str:
-        """Generate text completion from Ollama."""
-        if not self.model:
-            model = DEFAULT_MODEL if 'DEFAULT_MODEL' in globals() else "llama2"
-        else:
-            model = self.model
-        
         data = {
-            "model": model,
+            "model": self.model,
             "prompt": prompt,
             "stream": stream,
         }
@@ -58,6 +63,7 @@ class ollama:
             data["system"] = system
         
         result = self._make_request("/api/generate", json=data)
+        print(result)
         
         if result and "response" in result:
             return result["response"].strip()
@@ -77,17 +83,13 @@ class ollama:
         Returns:
             dict with message content, potentially tool_calls if model uses tools
         """
-        if not self.model:
-            model = DEFAULT_MODEL if 'DEFAULT_MODEL' in globals() else "llama2"
-        else:
-            model = self.model
-        
+
         # Convert single message to list format
         if isinstance(messages, str):
             messages = [{"role": "user", "content": messages}]
         
         data = {
-            "model": model,
+            "model": self.model,
             "messages": messages,
             "stream": False,
         }
@@ -99,7 +101,7 @@ class ollama:
             data["tools"] = kwargs.pop("tools")
         
         result = self._make_request("/api/chat", json=data)
-        
+        pprint_dict(result)
         if result and "message" in result:
             response = {
                 "model": result.get("model"),
@@ -108,8 +110,8 @@ class ollama:
             }
             
             # Check for tool calls in response
-            if "tool_calls" in result:
-                response["tool_calls"] = result["tool_calls"]
+            if "tool_calls" in result["message"]:
+                response["tool_calls"] = result["message"]["tool_calls"]
             
             return response
         else:
@@ -291,9 +293,11 @@ def create_tool_function(name: str, description: str, parameters_schema: dict) -
     """
     return {
         "type": "function",
-        "name": name,
-        "description": description,
-        "parameters": parameters_schema
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": parameters_schema
+        }
     }
 
 

@@ -160,23 +160,26 @@ def main():
 
         except (FileNotFoundError, json.JSONDecodeError) as e:
             print(f"Warning: Could not load config file {args.config}: {e}")
-    copy_if_available(active_config,args,"url")
-    copy_if_available(active_config,args,"model")
-    copy_if_available(active_config,args,"timeout")
+
+    for k,v in args._get_kwargs():
+        if v is not None:
+            copy_if_available(active_config, args, k)
+
+    #copy_if_available(active_config, args, "system")
 
     client = ollama(url=active_config["url"], model=active_config["model"])
     
     # Execute action
-    action = args.action
+    action = active_config["action"]
     
     if action == "complete":
-        prompt = args.prompt
+        prompt = active_config["prompt"]
         if not prompt:
             print("Error: No prompt provided for 'complete' action")
             return 1
         
         # Prepare request
-        kwargs = {"prompt": prompt, "system": args.system}
+        kwargs = {"prompt": prompt, "system": active_config["system"]}
         response = client.complete(**kwargs)
         print(convert_to_ascii(response))
     
@@ -189,35 +192,29 @@ def main():
             except json.JSONDecodeError:
                 print("Error: Invalid JSON for --messages")
                 return 1
-        
-        # Determine which tools to use based on allowed_tools config or default
-        active_config.get("allowed_tools")
-        
+        elif args.prompt:
+            messages.append({'role': 'user', 'content': args.prompt})
         # Default: no tools unless explicitly enabled via allowed_tools
+        tool_list = []
         if "allowed_tools" in active_config:
             allowed_tools = active_config["allowed_tools"]
             
-            if allowed_tools is None or allowed_tools == "*":
+            if allowed_tools == "*":
                 # Allow all builtin tools
                 tool_list = BUILTIN_TOOLS
-            elif allowed_tools == []:
-                # No tools allowed
-                tool_list = []
-            else:
+            elif isinstance(allowed_tools,list):
                 # Specific tools allowed (by name)
-                tool_list = [t for t in BUILTIN_TOOLS if t["name"] in allowed_tools]
-        else:
-            tool_list = []  # Default: no tools
+                tool_list = [t for t in BUILTIN_TOOLS if t["function"]["name"] in allowed_tools]
         
         # Prepare request with optional temperature and system prompt
         kwargs = {"messages": messages}
         if args.system:
             kwargs["system"] = args.system
         
-        if tool_list:
-            kwargs["tools"] = tool_list
+        kwargs["tools"] = tool_list
         
         response = client.chat(**kwargs)
+        print(response)
         
         # Print response, handling tool calls if present
         if "tool_calls" in response and response["tool_calls"]:
@@ -232,19 +229,15 @@ def main():
                 func_name = tool_call.get("function", {}).get("name", "")
                 args_dict = tool_call.get("function", {}).get("arguments", {})
                 
-                if func_name in ["shell", "generate_image"]:
-                    # Find the matching function
-                    for builtin_tool in BUILTIN_TOOLS:
-                        if builtin_tool["name"] == func_name:
-                            try:
-                                result = eval(builtin_tool["name"])(**args_dict)  # Safe way to call function
-                                print(f"Result from {func_name}: {result}")
-                                break
-                            except Exception as e:
-                                print(f"Error calling {func_name}: {e}")
-                else:
-                    if func_name not in ["shell", "generate_image"]:
-                        print(f"[UNKNOWN TOOL]: {func_name} - skipping (not implemented)")
+                for builtin_tool in BUILTIN_TOOLS:
+                    if builtin_tool["function"]["name"] == func_name:
+                        try:
+                            result = eval(builtin_tool["function"]["name"])(**args_dict)  # Safe way to call function
+                            print(f"Result from {func_name}: {result}")
+                            break
+                        except Exception as e:
+                            print(f"Error calling {func_name}: {e}")
+
         else:
             # Response is a dict with message content, handle it properly
             if isinstance(response, dict) and "message" in response:
