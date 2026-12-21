@@ -65,8 +65,18 @@ class ollama:
             print("complete: No response received")
             return ""
     
-    def chat(self, messages: Union[str, list], system: Optional[str] = None) -> str:
-        """Send a chat message to Ollama."""
+    def chat(self, messages: Union[str, list], system: Optional[str] = None, **kwargs) -> dict:
+        """
+        Send a chat message to Ollama with optional tool definitions.
+        
+        Args:
+            messages: List of message dicts or single message string
+            system: System prompt
+            **kwargs: Additional params like 'tools', 'temperature', etc.
+        
+        Returns:
+            dict with message content, potentially tool_calls if model uses tools
+        """
         if not self.model:
             model = DEFAULT_MODEL if 'DEFAULT_MODEL' in globals() else "llama2"
         else:
@@ -84,13 +94,27 @@ class ollama:
         if system:
             data["system"] = system
         
+        # Add tools parameter if provided (from kwargs)
+        if "tools" in kwargs and len(kwargs.get("tools", [])) > 0:
+            data["tools"] = kwargs.pop("tools")
+        
         result = self._make_request("/api/chat", json=data)
         
         if result and "message" in result:
-            return result["message"]["content"].strip()
+            response = {
+                "model": result.get("model"),
+                "message": {"role": result.get("message", {}).get("role"), 
+                           "content": result["message"].get("content", "")},
+            }
+            
+            # Check for tool calls in response
+            if "tool_calls" in result:
+                response["tool_calls"] = result["tool_calls"]
+            
+            return response
         else:
             print("chat: No response received")
-            return ""
+            return {"message": {"role": "assistant", "content": ""}}
     
     def embed(self, text: str) -> Union[list, str]:
         """Generate embeddings from Ollama."""
@@ -174,42 +198,137 @@ class ollama:
             print("Delete request error")
             return False
     
+    def execute_tool(self, tool_call_id: str, name: str, args: dict) -> dict:
+        """
+        Execute a tool call and get the result.
+        
+        Args:
+            tool_call_id: The ID from the tool call in the response
+            name: Tool function name
+            args: Function arguments
+            
+        Returns:
+            dict with result for embedding back into LLM response
+        """
+        import json
+        result = {}
+        
+        # Parse tool call arguments (ensure they're JSON-serializable)
+        try:
+            args_str = json.dumps(args, default=str)
+            
+            # Prepare the execution request based on tool type/name
+            if name == "shell":
+                # Execute shell commands via subprocess-like approach
+                import subprocess
+                output = subprocess.run(
+                    args_str,  # This should be parsed as command string
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    shell=True
+                )
+                result = {
+                    "type": "tool_result",
+                    "result": output.stdout + output.stderr,
+                    "error": output.stderr if output.returncode != 0 else None
+                }
+            elif name == "generate_image":
+                # Generate image using tools.generate_image
+                import subprocess
+                result = {
+                    "type": "tool_result",
+                    "result": f"Image would be generated with prompt: {args_str}",
+                    "url": ""  # Would set actual URL here
+                }
+            elif name == "search":
+                # Web search (would use webfetch or similar)
+                import subprocess
+                result = {
+                    "type": "tool_result",
+                    "result": f"Search query executed: {args_str}",
+                    "url": ""
+                }
+            else:
+                result = {
+                    "type": "tool_result",
+                    "result": f"Tool '{name}' not implemented in this harness. Use 'None' for now.",
+                    "error": None
+                }
+                
+        except subprocess.TimeoutExpired:
+            result = {
+                "type": "tool_error", 
+                "result": "",
+                "error": "Tool execution timed out"
+            }
+        except Exception as e:
+            result = {
+                "type": "tool_error",
+                "result": "",
+                "error": str(e)
+            }
+        
+        return result
+    
     @property
     def DEFAULT_MODEL(self) -> str:
         """Default model property."""
         return "llama2"
 
 
-def ollama_complete_with_tools(ollama_client, prompt: str, system: Optional[str] = None):
+def create_tool_function(name: str, description: str, parameters_schema: dict) -> dict:
     """
-    Generate completion with tool-use capability (module-level function).
+    Create a tool definition for Ollama from a Python function.
     
-    This allows using the client object but still calling from shell scripts.
+    Args:
+        name: Function/tool name
+        description: Tool description
+        parameters_schema: JSON schema for the function parameters
+        
+    Returns:
+        Tool definition dict compatible with Ollama's tools API
     """
-    DEFAULT_MODEL = "llama2"
-    
-    if not ollama_client.model:
-        model = DEFAULT_MODEL
-    else:
-        model = ollama_client.model
-    
-    # For now, return the same as complete() - tools integration would need
-    # a separate tools module import
-    data = {
-        "model": model,
-        "prompt": prompt,
-        "stream": False,
+    return {
+        "type": "function",
+        "name": name,
+        "description": description,
+        "parameters": parameters_schema
     }
-    if system:
-        data["system"] = system
+
+
+def create_tool_from_function(func, name: Optional[str] = None) -> dict:
+    """
+    Create a tool definition from a Python function.
     
-    result = ollama_client._make_request("/api/generate", json=data)
+    Args:
+        func: Python function to wrap as a tool
+        name: Optional custom name (defaults to function.__name__)
+        
+    Returns:
+        Tool definition dict with signature, description, and parameters
+    """
+    import inspect
     
-    if result and "response" in result:
-        return result["response"].strip()
-    else:
-        print("ollama_complete_with_tools: No response received")
-        return ""
+    sig = inspect.signature(func)
+    params_schema = {}
+    
+    for param_name, param in sig.parameters.items():
+        kind = param.annotation if param.annotation != inspect.Parameter.empty else "object"
+        params_schema[param_name] = {
+            "type": "string"  # Default to string; could infer from annotation
+        }
+        
+    return create_tool_function(
+        name or func.__name__,
+        f"{func.__doc__}".strip() if func.__doc__ else f"Calls the '{func.__name__}' function.",
+        {"type": "object", "properties": params_schema, "required": []}
+    )
+
+
+def tool_to_string(tool_def: dict) -> str:
+    """Convert a tool definition to a string for display or documentation."""
+    return f"{tool_def.get('name', '')}: {tool_def.get('description', '')}"
 
 
 # For backwards compatibility, define globals at module level
