@@ -172,7 +172,7 @@ python tiny_harness.py -c config.json -r with-tools -a chat --messages '...'
 
 ### Creating Custom Tools
 
-Add your own functions to `ollama.py` and register them in the config. See `create_tool_from_function()` helper for automatic schema generation from Python function signatures.
+Add your own functions to `ollama.py` and register them in the config.
 
 ## Notes
 

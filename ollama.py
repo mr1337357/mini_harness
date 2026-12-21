@@ -301,35 +301,6 @@ def create_tool_function(name: str, description: str, parameters_schema: dict) -
     }
 
 
-def create_tool_from_function(func, name: Optional[str] = None) -> dict:
-    """
-    Create a tool definition from a Python function.
-    
-    Args:
-        func: Python function to wrap as a tool
-        name: Optional custom name (defaults to function.__name__)
-        
-    Returns:
-        Tool definition dict with signature, description, and parameters
-    """
-    import inspect
-    
-    sig = inspect.signature(func)
-    params_schema = {}
-    
-    for param_name, param in sig.parameters.items():
-        kind = param.annotation if param.annotation != inspect.Parameter.empty else "object"
-        params_schema[param_name] = {
-            "type": "string"  # Default to string; could infer from annotation
-        }
-        
-    return create_tool_function(
-        name or func.__name__,
-        f"{func.__doc__}".strip() if func.__doc__ else f"Calls the '{func.__name__}' function.",
-        {"type": "object", "properties": params_schema, "required": []}
-    )
-
-
 def tool_to_string(tool_def: dict) -> str:
     """Convert a tool definition to a string for display or documentation."""
     return f"{tool_def.get('name', '')}: {tool_def.get('description', '')}"
