@@ -15,16 +15,15 @@ class ToolManager:
     def __init__(self):
         """Initialize the ToolManager with empty tool storage."""
         self._tools = {}
-        self._tool_registry = {}
+        self._enabled = {}
     
-    def register_tool(self, name: str, tool_instance, auto_register_class: bool = True) -> 'ToolManager':
+    def register_tool(self, name: str, tool_instance) -> 'ToolManager':
         """
         Register a tool instance.
         
         Args:
             name: Unique identifier for the tool.
             tool_instance: The tool instance to register.
-            auto_register_class: If True, also register the class in the registry.
             
         Returns:
             self for method chaining.
@@ -36,11 +35,7 @@ class ToolManager:
             raise ValueError(f"Tool '{name}' is already registered.")
         
         self._tools[name] = tool_instance
-        
-        if auto_register_class and hasattr(tool_instance, '__class__'):
-            class_name = tool_instance.__class__.__name__
-            self._tool_registry[class_name] = name
-        
+        self._enabled[name] = False
         return self
     
     def unregister_tool(self, name: str) -> 'ToolManager':
@@ -60,13 +55,68 @@ class ToolManager:
             raise KeyError(f"Tool '{name}' not found.")
         
         del self._tools[name]
-        
-        # Clean up registry if needed
-        for class_name, reg_name in list(self._tool_registry.items()):
-            if reg_name == name:
-                del self._tool_registry[class_name]
+        del self._enabled[name]
         
         return self
+    
+    def disable_tool(self, name: str) -> 'ToolManager':
+        """
+        Disable a tool by name.
+        
+        Args:
+            name: The unique identifier of the tool to disable.
+            
+        Returns:
+            self for method chaining.
+            
+        Raises:
+            KeyError: If the tool is not found.
+        """
+        if name not in self._tools:
+            raise KeyError(f"Tool '{name}' not found.")
+        
+        self._enabled[name] = False
+        return self
+    
+    def enable_tool(self, name: str) -> 'ToolManager':
+        """
+        Enable a tool by name.
+        
+        Args:
+            name: The unique identifier of the tool to enable.
+            
+        Returns:
+            self for method chaining.
+            
+        Raises:
+            KeyError: If the tool is not found.
+        """
+        if name not in self._tools:
+            raise KeyError(f"Tool '{name}' not found.")
+        
+        self._enabled[name] = True
+        return self
+    
+    def get_enabled_tool(self, name: str):
+        """
+        Get an enabled tool by name.
+        
+        Args:
+            name: The unique identifier of the tool to retrieve.
+            
+        Returns:
+            The tool instance if it exists and is enabled.
+            
+        Raises:
+            KeyError: If the tool is not found or is disabled.
+        """
+        if name not in self._tools:
+            raise KeyError(f"Tool '{name}' not found.")
+        
+        if not self._enabled.get(name, False):
+            raise KeyError(f"Tool '{name}' is disabled.")
+        
+        return self._tools[name]
     
     def get_tool(self, name: str):
         """
@@ -79,19 +129,16 @@ class ToolManager:
             The tool instance, or None if not found.
         """
         return self._tools.get(name)
-    
-    def get_tool_class(self, class_name: str):
+
+    def get_enabled_tools(self):
         """
-        Get the registered tool instance by class name from registry.
+        Get a dictionary of all enabled tools.
         
-        Args:
-            class_name: The class name to look up.
-            
         Returns:
-            The registered tool instance, or None if not found.
+            A dictionary mapping tool names to their instances for tools that are currently enabled.
         """
-        return self._tool_registry.get(class_name)
-    
+        return {name: tool for name, tool in self._tools.items() if self._enabled.get(name, False)}
+
     def list_tools(self) -> list:
         """
         Get a list of all registered tool names.
@@ -101,43 +148,10 @@ class ToolManager:
         """
         return list(self._tools.keys())
     
-    def has_tool(self, name: str) -> bool:
-        """
-        Check if a tool is registered.
-        
-        Args:
-            name: The tool name to check.
-            
-        Returns:
-            True if the tool exists, False otherwise.
-        """
-        return name in self._tools
-    
     def clear_tools(self):
         """Remove all registered tools."""
         self._tools.clear()
         self._tool_registry.clear()
-    
-    def register_tool_from_class(self, name: str, tool_class) -> 'ToolManager':
-        """
-        Register a tool class instance without instantiating it first.
-        
-        Args:
-            name: Name to register the tool as.
-            tool_class: The tool class (will be instantiated with no args).
-            
-        Returns:
-            self for method chaining.
-            
-        Raises:
-            ValueError: If the tool is already registered.
-        """
-        if hasattr(tool_class, '__init__'):
-            instance = tool_class()
-        else:
-            instance = None
-        
-        return self.register_tool(name, instance)
     
     def __len__(self):
         """Return the number of registered tools."""
@@ -147,3 +161,46 @@ class ToolManager:
         """Check if a tool exists using 'in' operator."""
         return name in self._tools
 
+"""
+A class to represent an Ollama tool description.
+"""
+
+
+class Tool:
+    """
+    Represents a tool that can be called by an LLM.
+    
+    Attributes:
+        name: The unique identifier for the tool.
+        description: A description of what the tool does.
+        parameters: A dictionary defining the input schema (name, type, description).
+        function: Optional callable that implements the tool's logic.
+    """
+    
+    def __init__(self, name: str, description: str, parameters: dict = None, function=None):
+        """
+        Initialize a Tool instance.
+        
+        Args:
+            name: Unique identifier for the tool.
+            description: Description of what the tool does.
+            parameters: Dictionary defining input schema with keys: name, type, description.
+            function: Optional callable to execute when the tool is called.
+        """
+        self.name = name
+        self.description = description
+        self.parameters = parameters or {}
+        self.function = function
+    
+    def to_dict(self):
+        """
+        Convert the tool to a dictionary representation suitable for Ollama API.
+        
+        Returns:
+            Dictionary with 'name', 'description', and 'parameters' keys.
+        """
+        return {
+            "name": self.name,
+            "description": self.description,
+            "parameters": self.parameters
+        }
