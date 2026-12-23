@@ -58,8 +58,15 @@ def replace_line(filename,linenumber,newtext):
         for line in buffer:
             ouf.write(line)
 
+def append(filename,text):
+    with open(filename,'a') as inf:
+        inf.write(text)
+
 def del_line():
     pass
+
+def file_list(directory):
+    return '{' + ', '.join(os.listdir(directory)) + '}'
 
 def main():
     """Entry point for the tiny harness CLI."""
@@ -142,10 +149,13 @@ def main():
     tm.register_tool('readfile',Tool('readfile','reads lines from a file',{'filename':'the name of the file','start':'the first line to read','end':'the last line to read'},readfile))
     tm.register_tool('linecount',Tool('linecount','counts lines in a file',{'filename':'the name of the file'},linecount))
     tm.register_tool('replaceline',Tool('replaceline','replaces a line in a file',{'filename':'the name of the file','linenumber': 'the line number to replace','newtext':'the new content of the line'},replace_line))
-    tm.enable_tool('echo')
-    tm.enable_tool('readfile')
-    tm.enable_tool('linecount')
-    tm.enable_tool('replaceline')
+    tm.register_tool('append',Tool('append','appends text to the end of a file or creates a new file with text',{'filename':'the name of the file','text':'the text to append to the file'},append))
+    tm.register_tool('file_list',Tool('file_list','lists the files in a given directory',{'directory':'the directory to list'},file_list))
+#    tm.enable_tool('echo')
+#    tm.enable_tool('readfile')
+#    tm.enable_tool('linecount')
+#    tm.enable_tool('replaceline')
+#    tm.enable_tool('append')
     
     # Load config file if provided FIRST (before creating client)
     if args.config:
@@ -218,16 +228,11 @@ def main():
             messages.append({'role': 'user', 'content': args.prompt})
         # Default: no tools unless explicitly enabled via allowed_tools
         tool_list = []
-        tool_list = tm.get_enabled_tools_as_dict()
         if "allowed_tools" in active_config:
             allowed_tools = active_config["allowed_tools"]
-            
-            if allowed_tools == "*":
-                # Allow all builtin tools
-                tool_list = BUILTIN_TOOLS
-            elif isinstance(allowed_tools,list):
-                # Specific tools allowed (by name)
-                tool_list = [t for t in BUILTIN_TOOLS if t["function"]["name"] in allowed_tools]
+            for tool in allowed_tools:
+                tm.enable_tool(tool)
+        tool_list = tm.get_enabled_tools_as_dict()
         
         # Prepare request with optional temperature and system prompt
         kwargs = {"messages": messages}
@@ -241,8 +246,6 @@ def main():
             response = client.chat(**kwargs)
             print(response)
             if not "tool_calls" in response:
-                break
-            if len(response["tool_calls"]) == tool_calls:
                 break
             kwargs['messages'].append(response['message'])
             tool_calls = len(response["tool_calls"])
@@ -259,6 +262,7 @@ def main():
                     kwargs['messages'].append({"role":"tool","content":result})
                 except Exception as e:
                     print(f"failed to call cuz {e}")
+                    kwargs['messages'].append({"role":"tool","content":"call failed"})
 
         # Response is a dict with message content, handle it properly
         if isinstance(response, dict) and "message" in response:
