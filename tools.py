@@ -161,6 +161,62 @@ class ToolManager:
         """Check if a tool exists using 'in' operator."""
         return name in self._tools
 
+
+def is_path_safe(workspace_root: str, requested_path: str) -> tuple[bool, str]:
+    """
+    Validate that a path is within the workspace root (sandbox boundary).
+    
+    Args:
+        workspace_root: The absolute path to the allowed workspace root directory.
+        requested_path: The full path being requested for file access.
+        
+    Returns:
+        Tuple of (is_safe, message):
+        - (True, "") if the path is within the workspace root
+        - (False, error_message) if the path attempts to escape sandbox
+        
+    Raises:
+        ValueError: If workspace_root is not an absolute or valid path.
+    """
+    import os
+    
+    # Resolve workspace_root to absolute canonical path
+    try:
+        abs_workspace = os.path.abspath(workspace_root)
+    except (TypeError, ValueError):
+        raise ValueError(f"Invalid workspace root path: {workspace_root}")
+    
+    # Normalize requested_path for comparison (handles trailing slashes, .., etc.)
+    if isinstance(requested_path, str):
+        abs_requested = os.path.normpath(os.path.abspath(str(requested_path)))
+    else:
+        return (False, "Path must be a string")
+    
+    # Check if requested path is within workspace root
+    if not abs_requested.startswith(abs_workspace + os.sep) and abs_requested != abs_workspace:
+        return (False, f"Path '{requested_path}' is outside allowed workspace '{workspace_root}'")
+    
+    return (True, "")
+
+
+def sanitize_path(workspace_root: str, requested_path: str):
+    """
+    Sanitize a path to ensure it's within workspace boundaries.
+    Raises ValueError if the path escapes the sandbox.
+    
+    Args:
+        workspace_root: The absolute path to the allowed workspace root directory.
+        requested_path: The full path being requested for file access.
+        
+    Returns:
+        The original path if safe, or raises an error.
+    """
+    is_safe, message = is_path_safe(workspace_root, requested_path)
+    if not is_safe:
+        raise ValueError(f"Access denied: {message}")
+    return requested_path
+
+
 """
 A class to represent an Ollama tool description.
 """
