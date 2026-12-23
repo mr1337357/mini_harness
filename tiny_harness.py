@@ -3,6 +3,7 @@ import argparse
 import os
 import json
 from tools import ToolManager, Tool
+import sys
 
 def convert_to_ascii(input_string) -> str:
     """Convert string to bytes, remove non-ASCII bytes (emojis, special chars), decode back."""
@@ -21,13 +22,17 @@ def copy_if_available(dest,src,key):
 def echo(instring):
     return instring
 
-def readfile(filename,start,end):
+def readfile(filename,start=1,end=-1):
     if type(start) == str:
         start = int(start)
     if type(end) == str:
         end = int(end)
     with open(filename,'r') as inf:
         oval = ''
+        if end == -1:
+            for i in range(start-1):
+                inf.readline()
+            return ''.join(inf.readlines())
         for i in range(1,end):
             if i >= start:
                 oval+= inf.readline()
@@ -120,6 +125,13 @@ def main():
         type=int,
         default=20,
         help="Number of models to list (for list_models)"
+    )
+    
+    parser.add_argument(
+        '-x', '--context',
+        type=int,
+        default=32768,
+        help="Context Length"
     )
     
     args = parser.parse_args()
@@ -223,6 +235,7 @@ def main():
             kwargs["system"] = args.system
         
         kwargs["tools"] = tool_list
+        kwargs["options"] = {"num_ctx": active_config['context']}
         tool_calls = 0
         while 1:
             response = client.chat(**kwargs)
@@ -247,14 +260,24 @@ def main():
                 except Exception as e:
                     print(f"failed to call cuz {e}")
 
+        # Response is a dict with message content, handle it properly
+        if isinstance(response, dict) and "message" in response:
+            message_content = response["message"].get("content", "")
+            escaped = False
+            for c in convert_to_ascii(message_content):
+                if not escaped:
+                    if c != '\\':
+                        sys.stdout.write(c)
+                    else:
+                        escaped = True
+                else:
+                    escaped = False
+                    if c == 'n':
+                        sys.stdout.write('\n')
+            #print(convert_to_ascii(message_content))
         else:
-            # Response is a dict with message content, handle it properly
-            if isinstance(response, dict) and "message" in response:
-                message_content = response["message"].get("content", "")
-                print(convert_to_ascii(message_content))
-            else:
-                # Fallback for other response types
-                print(json.dumps({"response": str(response)}))
+            # Fallback for other response types
+            print(json.dumps({"response": str(response)}))
     
     elif action == "embed":
         text = args.text

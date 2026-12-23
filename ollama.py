@@ -11,7 +11,7 @@ def pprint_dict(obj, indent_level=0):
             print('  ' * indent_level + '{}: {}'.format(k,v))
 
 
-DEFAULT_TIMEOUT: int = 60
+DEFAULT_TIMEOUT: int = 60000
 
 
 class ollama:
