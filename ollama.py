@@ -101,7 +101,8 @@ class ollama:
             data["tools"] = kwargs.pop("tools")
         
         result = self._make_request("/api/chat", json=data)
-        pprint_dict(result)
+        #if result:
+        #    pprint_dict(result)
         if result and "message" in result:
             response = {
                 "model": result.get("model"),
@@ -273,39 +274,3 @@ class ollama:
         
         return result
     
-    @property
-    def DEFAULT_MODEL(self) -> str:
-        """Default model property."""
-        return "llama2"
-
-
-def create_tool_function(name: str, description: str, parameters_schema: dict) -> dict:
-    """
-    Create a tool definition for Ollama from a Python function.
-    
-    Args:
-        name: Function/tool name
-        description: Tool description
-        parameters_schema: JSON schema for the function parameters
-        
-    Returns:
-        Tool definition dict compatible with Ollama's tools API
-    """
-    return {
-        "type": "function",
-        "function": {
-            "name": name,
-            "description": description,
-            "parameters": parameters_schema
-        }
-    }
-
-
-def tool_to_string(tool_def: dict) -> str:
-    """Convert a tool definition to a string for display or documentation."""
-    return f"{tool_def.get('name', '')}: {tool_def.get('description', '')}"
-
-
-# For backwards compatibility, define globals at module level
-OLLAMA_URL: str = None  # Will be set per instance
-DEFAULT_MODEL: str = "llama2"

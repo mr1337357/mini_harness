@@ -139,6 +139,9 @@ class ToolManager:
         """
         return {name: tool for name, tool in self._tools.items() if self._enabled.get(name, False)}
 
+    def get_enabled_tools_as_dict(self):
+        return [tool.to_dict() for name, tool in self._tools.items() if self._enabled[name]]
+        
     def list_tools(self) -> list:
         """
         Get a list of all registered tool names.
@@ -200,7 +203,10 @@ class Tool:
             Dictionary with 'name', 'description', and 'parameters' keys.
         """
         return {
-            "name": self.name,
-            "description": self.description,
-            "parameters": self.parameters
+            'type': 'function',
+            'function': {
+                'name': self.name,
+                'description': self.description,
+                'parameters': self.parameters
+            }
         }

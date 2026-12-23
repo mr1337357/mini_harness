@@ -1,44 +1,8 @@
-from ollama import ollama, create_tool_function
+from ollama import ollama
 import argparse
 import os
-
-
-# Define built-in tools available in this harness
-def shell_command(args):
-    """Execute a shell command. Use single-quoted strings for safety."""
-    return {"result": f"Shell: {args}"}
-
-
-def generate_image(prompt):
-    """Generate an image using the image generation tool."""
-    return {"result": f"Image generated: {prompt}"}
-
-
-# Create tool definitions for use with LLM
-BUILTIN_TOOLS = [
-    create_tool_function(
-        name="shell",
-        description="Execute shell commands to interact with your filesystem and environment. Use this for running ls, cat, grep, etc.",
-        parameters_schema={
-            "type": "object",
-            "properties": {
-                "command": {"type": "string", "description": "The shell command to execute (use single quotes for arguments containing spaces)"}
-            },
-            "required": ["command"]
-        }
-    ),
-    create_tool_function(
-        name="generate_image", 
-        description="Generate an image from a text prompt using AI. Supports various styles and subjects.",
-        parameters_schema={
-            "type": "object",
-            "properties": {
-                "prompt": {"type": "string", "description": "Text description of the image to generate"}
-            },
-            "required": ["prompt"]
-        }
-    ),
-]
+import json
+from tools import ToolManager, Tool
 
 def convert_to_ascii(input_string) -> str:
     """Convert string to bytes, remove non-ASCII bytes (emojis, special chars), decode back."""
@@ -53,6 +17,45 @@ def copy_if_available(dest,src,key):
     except:
         if hasattr(src,key):
             dest[key] = getattr(src,key)
+
+def echo(instring):
+    return instring
+
+def readfile(filename,start,end):
+    if type(start) == str:
+        start = int(start)
+    if type(end) == str:
+        end = int(end)
+    with open(filename,'r') as inf:
+        oval = ''
+        for i in range(1,end):
+            if i >= start:
+                oval+= inf.readline()
+    return oval
+
+def linecount(filename):
+    with open(filename,'r') as inf:
+        count = 0
+        while inf.readline():
+            count += 1
+    return str(count)
+
+def replace_line(filename,linenumber,newtext):
+    if type(linenumber) == str:
+        linenumber = int(linenumber)
+    buffer = []
+    with open(filename,'r') as inf:
+        buffer = inf.readlines()
+    if linenumber == len(buffer) + 1:
+        buffer.append('\n')
+    buffer[linenumber-1] = newtext + '\n'
+    with open(filename,'w') as ouf:
+        for line in buffer:
+            ouf.write(line)
+
+def del_line():
+    pass
+
 def main():
     """Entry point for the tiny harness CLI."""
     parser = argparse.ArgumentParser(
@@ -115,18 +118,26 @@ def main():
     parser.add_argument(
         "-l", "--limit",
         type=int,
-        default=5,
+        default=20,
         help="Number of models to list (for list_models)"
     )
     
     args = parser.parse_args()
     
     active_config = {}
+    tm = ToolManager()
+    tm.register_tool('echo',Tool('echo','returns what is passed in',{'instring':'string to return'},echo))
+    tm.register_tool('readfile',Tool('readfile','reads lines from a file',{'filename':'the name of the file','start':'the first line to read','end':'the last line to read'},readfile))
+    tm.register_tool('linecount',Tool('linecount','counts lines in a file',{'filename':'the name of the file'},linecount))
+    tm.register_tool('replaceline',Tool('replaceline','replaces a line in a file',{'filename':'the name of the file','linenumber': 'the line number to replace','newtext':'the new content of the line'},replace_line))
+    tm.enable_tool('echo')
+    tm.enable_tool('readfile')
+    tm.enable_tool('linecount')
+    tm.enable_tool('replaceline')
     
     # Load config file if provided FIRST (before creating client)
     if args.config:
         try:
-            import json
             with open(args.config) as f:
                 config = json.load(f)
 
@@ -186,7 +197,6 @@ def main():
     elif action == "chat":
         messages = []
         if args.messages:
-            import json
             try:
                 messages = json.loads(args.messages)
             except json.JSONDecodeError:
@@ -196,6 +206,7 @@ def main():
             messages.append({'role': 'user', 'content': args.prompt})
         # Default: no tools unless explicitly enabled via allowed_tools
         tool_list = []
+        tool_list = tm.get_enabled_tools_as_dict()
         if "allowed_tools" in active_config:
             allowed_tools = active_config["allowed_tools"]
             
@@ -212,31 +223,29 @@ def main():
             kwargs["system"] = args.system
         
         kwargs["tools"] = tool_list
-        
-        response = client.chat(**kwargs)
-        print(response)
-        
-        # Print response, handling tool calls if present
-        if "tool_calls" in response and response["tool_calls"]:
+        tool_calls = 0
+        while 1:
+            response = client.chat(**kwargs)
+            print(response)
+            if not "tool_calls" in response:
+                break
+            if len(response["tool_calls"]) == tool_calls:
+                break
+            kwargs['messages'].append(response['message'])
+            tool_calls = len(response["tool_calls"])
             print(f"\n[TOOL CALLS]")
             for tool_call in response["tool_calls"]:
                 func_name = tool_call.get("function", {}).get("name", "")
-                args_str = tool_call.get("function", {}).get("arguments", {})
-                print(f"Calling {func_name} with: {args_str}")
+                args_dict = tool_call.get("function", {}).get("arguments", {})
+                print(f"Calling {func_name} with: {args_dict}")
             
             # Execute tool calls and show results
-            for tool_call in response["tool_calls"]:
-                func_name = tool_call.get("function", {}).get("name", "")
-                args_dict = tool_call.get("function", {}).get("arguments", {})
-                
-                for builtin_tool in BUILTIN_TOOLS:
-                    if builtin_tool["function"]["name"] == func_name:
-                        try:
-                            result = eval(builtin_tool["function"]["name"])(**args_dict)  # Safe way to call function
-                            print(f"Result from {func_name}: {result}")
-                            break
-                        except Exception as e:
-                            print(f"Error calling {func_name}: {e}")
+                tool_obj = tm.get_enabled_tool(func_name)
+                try:
+                    result = tool_obj.function(**args_dict)
+                    kwargs['messages'].append({"role":"tool","content":result})
+                except Exception as e:
+                    print(f"failed to call cuz {e}")
 
         else:
             # Response is a dict with message content, handle it properly
@@ -245,8 +254,7 @@ def main():
                 print(convert_to_ascii(message_content))
             else:
                 # Fallback for other response types
-                import json as j
-                print(j.dumps({"response": str(response)}))
+                print(json.dumps({"response": str(response)}))
     
     elif action == "embed":
         text = args.text
@@ -259,8 +267,7 @@ def main():
     
     elif action == "list_models":
         models = client.list_models()
-        import json as j
-        print(j.dumps({"models": models}))
+        print(json.dumps({"models": models}))
     
     elif action == "pull":
         model_name = args.model or input("Model name to pull: ")
