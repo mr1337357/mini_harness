@@ -101,8 +101,9 @@ class ollama:
             data["tools"] = kwargs.pop("tools")
         
         result = self._make_request("/api/chat", json=data)
-        #if result:
-        #    pprint_dict(result)
+        if result:
+            pprint_dict(result)
+        return result
         if result and "message" in result:
             response = {
                 "model": result.get("model"),

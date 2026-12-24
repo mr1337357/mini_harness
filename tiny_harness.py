@@ -45,18 +45,41 @@ def linecount(filename):
             count += 1
     return str(count)
 
-def replace_line(filename,linenumber,newtext):
-    if type(linenumber) == str:
-        linenumber = int(linenumber)
-    buffer = []
-    with open(filename,'r') as inf:
-        buffer = inf.readlines()
-    if linenumber == len(buffer) + 1:
-        buffer.append('\n')
-    buffer[linenumber-1] = newtext + '\n'
-    with open(filename,'w') as ouf:
-        for line in buffer:
-            ouf.write(line)
+def replace_block(filename, start_line, end_line, new_content):
+    """
+    Replaces a range of lines (inclusive) in a file with new content.
+    
+    Args:
+        filename (str): The name of the file to edit.
+        start_line (int): The first line of the block to replace (1-indexed).
+        end_line (int): The last line of the block to replace (1-indexed).
+        new_content (str): The new text to insert in place of the block.
+    """
+    try:
+        if isinstance(start_line, str): start_line = int(start_line)
+        if isinstance(end_line, str): end_line = int(end_line)
+        
+        with open(filename, 'r') as f:
+            lines = f.readlines()
+        
+        # 1-indexed to 0-indexed conversion for slicing
+        start_idx = max(0, start_line - 1)
+        end_idx = max(0, end_line)
+        
+        # Ensure new_content ends with a newline if it's meant to be a block of lines
+        if new_content and not new_content.endswith('\n'):
+            new_content += '\n'
+            
+        new_lines = new_content.splitlines(keepends=True)
+        
+        # Replace the specified slice
+        lines[start_idx:end_idx] = new_lines
+        
+        with open(filename, 'w') as f:
+            f.writelines(lines)
+        return "Success"
+    except Exception as e:
+        return f"Error: {str(e)}"
 
 def append(filename,text):
     with open(filename,'a') as inf:
@@ -65,8 +88,16 @@ def append(filename,text):
 def del_line():
     pass
 
-def file_list(directory):
-    return '{' + ', '.join(os.listdir(directory)) + '}'
+def file_list(path='.'):
+    files = os.listdir(path)
+    print(files)
+    output = []
+    for f in files:
+        if os.path.isdir(f):
+            f = f+'/'
+        output.append(f)
+    print(output)
+    return ', '.join(output)
 
 def main():
     """Entry point for the tiny harness CLI."""
@@ -89,7 +120,7 @@ def main():
     # Direct arguments (use if no config file or to override)
     parser.add_argument(
         "-u", "--url",
-        default="http://localhost:11434",
+        default=None,
         help="Ollama server URL (default: http://localhost:11434)"
     )
     
@@ -102,7 +133,7 @@ def main():
     parser.add_argument(
         "-a", "--action",
         choices=["complete", "chat", "embed", "list_models", "pull", "delete"],
-        default="complete",
+        default="chat",
         help="Action to perform (default: complete)"
     )
     
@@ -148,9 +179,9 @@ def main():
     tm.register_tool('echo',Tool('echo','returns what is passed in',{'instring':'string to return'},echo))
     tm.register_tool('readfile',Tool('readfile','reads lines from a file',{'filename':'the name of the file','start':'the first line to read','end':'the last line to read'},readfile))
     tm.register_tool('linecount',Tool('linecount','counts lines in a file',{'filename':'the name of the file'},linecount))
-    tm.register_tool('replaceline',Tool('replaceline','replaces a line in a file',{'filename':'the name of the file','linenumber': 'the line number to replace','newtext':'the new content of the line'},replace_line))
+    tm.register_tool('replaceblock',Tool('replaceblock','replaces a block of text in a file',{'filename':'the name of the file','start_line': 'the first line to be replaced','end_line':'the last line to be replaced','new_content':'the new block of text'},replace_block))
     tm.register_tool('append',Tool('append','appends text to the end of a file or creates a new file with text',{'filename':'the name of the file','text':'the text to append to the file'},append))
-    tm.register_tool('file_list',Tool('file_list','lists the files in a given directory',{'directory':'the directory to list'},file_list))
+    tm.register_tool('file_list',Tool('file_list','lists the files in a given path',{'path':'the path to list'},file_list))
 #    tm.enable_tool('echo')
 #    tm.enable_tool('readfile')
 #    tm.enable_tool('linecount')
@@ -197,9 +228,9 @@ def main():
     for k,v in args._get_kwargs():
         if v is not None:
             copy_if_available(active_config, args, k)
-
+    if not 'url' in active_config:
+        active_config['url'] = "http://localhost:11434"
     #copy_if_available(active_config, args, "system")
-
     client = ollama(url=active_config["url"], model=active_config["model"])
     
     # Execute action
@@ -241,28 +272,35 @@ def main():
         
         kwargs["tools"] = tool_list
         kwargs["options"] = {"num_ctx": active_config['context']}
-        tool_calls = 0
         while 1:
             response = client.chat(**kwargs)
-            print(response)
-            if not "tool_calls" in response:
+            #print(response)
+            if not "tool_calls" in response['message']:
                 break
             kwargs['messages'].append(response['message'])
-            tool_calls = len(response["tool_calls"])
             print(f"\n[TOOL CALLS]")
-            for tool_call in response["tool_calls"]:
+            for tool_call in response['message']["tool_calls"]:
                 func_name = tool_call.get("function", {}).get("name", "")
                 args_dict = tool_call.get("function", {}).get("arguments", {})
                 print(f"Calling {func_name} with: {args_dict}")
             
             # Execute tool calls and show results
                 tool_obj = tm.get_enabled_tool(func_name)
+                if not tool_obj:
+                    kwargs['messages'].append({'role':'tool','tool_call_id':tool_call['id'],"content":"no such tool exists"})
                 try:
                     result = tool_obj.function(**args_dict)
-                    kwargs['messages'].append({"role":"tool","content":result})
+                    kwargs['messages'].append({"role":"tool","tool_call_id":tool_call['id'],"content":result})
+                except TypeError as e:
+                    for arg in args_dict:
+                        print(arg)
+                        print(tool_obj.parameters)
+                        if not arg in tool_obj.parameters:
+                            kwargs['messages'].append({"role":"tool","tool_call_id":tool_call['id'],"content":f"tool does not accept argument `{arg}`. Valid arguments: {tool_obj.parameters}"})
                 except Exception as e:
+                    print(type(e))
                     print(f"failed to call cuz {e}")
-                    kwargs['messages'].append({"role":"tool","content":"call failed"})
+                    kwargs['messages'].append({"role":"tool","tool_call_id":tool_call['id'],"content":"call failed"})
 
         # Response is a dict with message content, handle it properly
         if isinstance(response, dict) and "message" in response:
@@ -278,6 +316,8 @@ def main():
                     escaped = False
                     if c == 'n':
                         sys.stdout.write('\n')
+                    if c == '\\':
+                        sys.stdout.write('\\')
             #print(convert_to_ascii(message_content))
         else:
             # Fallback for other response types
